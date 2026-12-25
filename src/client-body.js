@@ -13,23 +13,32 @@ async function connectClient(ctx) {
   const sent = new Map()
   const id = () => crypto.randomUUID()
   const boundedID = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(value)
+  const pendingInteractions = ctx.uiSession.pendingInteractions
+  const pendingSource = pendingInteractions ?? ctx.uiSession.sessionStatus
   const report = () => {
     if (!hello || !stream || !active) return
-    const statuses = ctx.uiSession.sessionStatus.getSnapshot()
     const visible = new Set()
     let count = 0
-    for (const [nativeSessionID, status] of statuses) {
-      if (!boundedID(nativeSessionID) || count++ >= 128) continue
+    const emit = (nativeSessionID, interaction) => {
+      if (!boundedID(nativeSessionID) || visible.has(nativeSessionID) || count++ >= 128) return
       visible.add(nativeSessionID)
-      const interaction = status.pendingInteraction
       let kind = { approval: 'permission', question: 'choice', 'plan-review': 'choice' }[interaction?.kind]
       if (interaction?.kind === 'question' && Array.isArray(interaction.questions) &&
           !interaction.questions.some(question => question.options?.length > 0)) kind = 'reply'
       const pending = kind && interaction.sessionId === nativeSessionID && boundedID(interaction.key) ? { id: interaction.key, kind } : null
       const key = JSON.stringify(pending)
-      if (sent.get(nativeSessionID) === key) continue
+      if (sent.get(nativeSessionID) === key) return
       stream.send({ kind: 'pending', hostID: hello.hostID, generation: hello.generation, nativeSessionID, pending })
       sent.set(nativeSessionID, key)
+    }
+    for (const [nativeSessionID, entry] of pendingSource.getSnapshot()) {
+      emit(nativeSessionID, pendingInteractions ? entry : entry?.pendingInteraction)
+    }
+    if (pendingInteractions) {
+      const list = ctx.sessions.list.getSnapshot()
+      for (const nativeSessionID of list.ids ?? Object.keys(list.byId ?? {})) {
+        emit(nativeSessionID, undefined)
+      }
     }
     for (const nativeSessionID of sent.keys()) {
       if (visible.has(nativeSessionID)) continue
@@ -81,7 +90,7 @@ async function connectClient(ctx) {
       if (active) retryTimer = setTimeout(connect, 1000)
     }
   }
-  const unsubscribe = ctx.uiSession.sessionStatus.subscribe(() => {
+  const unsubscribe = pendingSource.subscribe(() => {
     try { report() } catch { stream?.dispose() }
   })
   const refresh = setInterval(() => { try { report() } catch { stream?.dispose() } }, 1000)

@@ -1,6 +1,6 @@
 {
   "name": "@agentpet-lite/dsh-bridge",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "AgentPet Lite observer and precise desktop navigation bridge for DSH >=0.2.1-rc.2",
   "repository": {
     "type": "git",
@@ -53,7 +53,7 @@
     "pack:tgz": "python3 scripts/package-bridge.py"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/cordis": "^4.0.5",
     "@deepseek-ai/dsh-agent": ">=0.2.1-rc.2",
     "@deepseek-ai/dsh-client-ui-session": ">=0.2.1-rc.2",
     "@deepseek-ai/dsh-client-ui-workspace": ">=0.2.1-rc.2",

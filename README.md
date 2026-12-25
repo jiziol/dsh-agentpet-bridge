@@ -7,7 +7,7 @@ consumes a versioned local protocol and does not bundle or build this adapter.
 ## Status
 
 `0.1.x`, pre-1.0. The companion AgentPet Lite app is distributed separately; this
-repository contains only the DSH adapter. The current npm release is `0.1.12`
+repository contains only the DSH adapter. The current npm release is `0.1.13`
 (https://www.npmjs.com/package/@agentpet-lite/dsh-bridge). The source repository is
 public at https://github.com/jiziol/dsh-agentpet-bridge.
 
@@ -76,8 +76,12 @@ Use Node.js 22+ and Python 3.9+; the CI workflow uses Node.js 22 and Python 3.12
 The last recorded desktop-host connection check used DSH 0.2.1-rc.5 with bridge
 0.1.10. Bridge 0.1.11 passed an isolated rc.5 web Host/Client smoke check; 0.1.12 is
 a documentation-only patch. Bridge 0.1.12 was then verified running with DSH
-0.2.2-rc.1 for status, Client loading and event connection; natural desktop use
-acceptance remains separate.
+0.2.2-rc.1 for status, Client loading and event connection. Bridge 0.1.13 reads
+`uiSession.pendingInteractions` when available (fixing DSH 0.3.0-rc.5 Client sync
+without requiring the split `uiSession.sessionStatus` service), retains the
+`uiSession.sessionStatus` fallback for DSH 0.2.1–0.2.2, and widens the
+`@deepseek-ai/cordis` peer range to `^4.0.5`; natural desktop use acceptance
+remains separate.
 
 ```sh
 npm ci --ignore-scripts --legacy-peer-deps

@@ -4,9 +4,9 @@ import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 
-async function fixture() {
+async function fixture(mode = 'legacy') {
   let plugin, subscriber, cleanup, unmounted = false, opened
-  const statuses = new Map(), sent = [], down = [], waiters = []
+  const statuses = new Map(), pending = new Map(), sent = [], down = [], waiters = []
   let closed = false
   const stream = {
     send: item => sent.push(item),
@@ -15,11 +15,17 @@ async function fixture() {
     next: () => down.length ? Promise.resolve({ value: down.shift(), done: false }) : closed ? Promise.resolve({ done: true }) : new Promise(resolve => waiters.push(resolve)),
   }
   const push = frame => waiters.length ? waiters.shift()({ value: frame, done: false }) : down.push(frame)
+  const uiSession = mode === 'pendingInteractions'
+    ? {
+        pendingInteractions: { getSnapshot: () => pending, subscribe: callback => { subscriber = callback; return () => { subscriber = undefined } } },
+        get sessionStatus() { throw new Error('cannot get property "uiSession.sessionStatus" without inject') },
+      }
+    : { sessionStatus: { getSnapshot: () => statuses, subscribe: callback => { subscriber = callback; return () => { subscriber = undefined } } } }
   const ctx = {
     inject: async (keys, callback) => { assert.deepEqual(Array.from(keys), ['remote.agentPetBridge']); const dispose = await callback(ctx); return { dispose } },
     remote: { $mount: async descriptor => { assert.equal(descriptor.descriptors.length, 1); return () => { unmounted = true } }, agentPetBridge: { watch: () => stream } },
-    uiSession: { sessionStatus: { getSnapshot: () => statuses, subscribe: callback => { subscriber = callback; return () => { subscriber = undefined } } } },
-    sessions: { list: { getSnapshot: () => ({ byId: { target: {} } }) }, retain: () => ({ ready: Promise.resolve({ session: { getSnapshot: () => ({ openState: 'open' }) } }), release() {} }), retainInfo: () => ({ getSnapshot: () => ({ retainedBy: { mainView: opened === 'target' ? 1 : 0 } }) }) },
+    uiSession,
+    sessions: { list: { getSnapshot: () => ({ ids: ['target'], byId: { target: {} } }) }, retain: () => ({ ready: Promise.resolve({ session: { getSnapshot: () => ({ openState: 'open' }) } }), release() {} }), retainInfo: () => ({ getSnapshot: () => ({ retainedBy: { mainView: opened === 'target' ? 1 : 0 } }) }) },
     uiWorkspace: { openSession: id => { opened = id } },
     layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) } },
   }
@@ -31,7 +37,7 @@ async function fixture() {
   push({ kind: 'hello', hostID: 'host', generation: 'generation', clientID: 'client', profileID: 'profile' })
   const tick = () => new Promise(resolve => setImmediate(resolve))
   await tick()
-  return { statuses, sent, push, tick, report: () => subscriber(), close: async () => { await cleanup(); assert.equal(unmounted, true) }, get opened() { return opened } }
+  return { statuses, pending, sent, push, tick, report: () => subscriber(), close: async () => { await cleanup(); assert.equal(unmounted, true) }, get opened() { return opened } }
 }
 
 test('bundled Client reports actual pending, resolves it, and distinguishes free text', async () => {
@@ -66,5 +72,24 @@ test('Client resync reports resolved pending even when its local cache was uncha
     const count = f.sent.length
     f.push({ kind: 'resync', hostID: 'host', clientID: 'client', generation: 'generation' }); await f.tick()
     assert.equal(f.sent.length, count + 1); assert.equal(f.sent.at(-1).pending, null)
+  } finally { await f.close() }
+})
+
+test('Client uses uiSession.pendingInteractions without accessing uiSession.sessionStatus', async () => {
+  const f = await fixture('pendingInteractions')
+  try {
+    assert.equal(f.sent.at(-1).nativeSessionID, 'target')
+    assert.equal(f.sent.at(-1).pending, null)
+    f.pending.set('target', { key: 'question:target:call', kind: 'question', sessionId: 'target', questions: [{ options: ['A', 'B'] }] }); f.report()
+    assert.equal(f.sent.at(-1).pending.kind, 'choice')
+    f.pending.set('target', { key: 'question:target:reply', kind: 'question', sessionId: 'target', questions: [{}] }); f.report()
+    assert.equal(f.sent.at(-1).pending.kind, 'reply')
+    f.pending.set('target', { key: 'approval:1', kind: 'approval', sessionId: 'target' }); f.report()
+    assert.equal(f.sent.at(-1).pending.kind, 'permission')
+    f.pending.delete('target'); f.report()
+    assert.equal(f.sent.at(-1).pending, null)
+    const count = f.sent.length; f.report(); assert.equal(f.sent.length, count)
+    f.push({ kind: 'resync', hostID: 'host', clientID: 'client', generation: 'generation' }); await f.tick()
+    assert.equal(f.sent.length, count + 1); assert.equal(f.sent.at(-1).nativeSessionID, 'target'); assert.equal(f.sent.at(-1).pending, null)
   } finally { await f.close() }
 })
